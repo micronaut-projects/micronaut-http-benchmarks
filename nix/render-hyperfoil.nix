@@ -3,6 +3,8 @@
 { mode, protocol, request, target, settings ? { } }:
 let
   optionalAttrs = attrs: lib.filterAttrs (_: value: value != null) attrs;
+  # Closed loop: a fixed number of clients, each sending its next request when its previous response arrives.
+  closedLoopClients = protocol.clients or null;
   targetSettings = if protocol.protocol == "HTTP1" then {
     url = target.httpUrl;
     authority = "${target.httpAuthority}:${toString target.httpPort}";
@@ -28,7 +30,10 @@ let
       // lib.optionalAttrs (withSla || preflight) {
         # Native validation returns only the first failure within each SLA. Keep latency independent
         # so connection blocking or response errors cannot hide a simultaneous percentile failure.
-        sla = if preflight then [ { errorRatio = 0; invalidRatio = 0; blockedRatio = 1; } ] else [
+        # A closed-loop measurement records throughput and latency at its client count; latency is not a
+        # pass/fail limit there. Hyperfoil splits clients and connections across its executors separately,
+        # so a client may wait for a connection on its executor; that is reported, not a reason to cancel.
+        sla = if preflight || closedLoopClients != null then [ { errorRatio = 0; invalidRatio = 0; blockedRatio = 1; } ] else [
           { limits = protocol.sla; blockedRatio = 1; }
           { errorRatio = 0; invalidRatio = 0; blockedRatio = 0; }
         ];
@@ -102,13 +107,23 @@ in if mode == "local" || mode == "pgo" then {
   http = http;
   phases = [ preflightPhase {
     warmup.always = {
-      users = settings.warmupUsers or (builtins.floor (protocol.compileOps * sessionLimitFactor));
+      # A closed-loop measurement warms up with the clients it measures.
+      users = if closedLoopClients != null then closedLoopClients
+        else settings.warmupUsers or (builtins.floor (protocol.compileOps * sessionLimitFactor));
       duration = warmupDuration;
       isWarmup = true;
       startAfterStrict = "preflight";
       scenario = scenario { withSla = false; handler = statusHandler; };
     };
-  }] ++ lib.imap0 (index: ops: {
+  }] ++ (if closedLoopClients != null then [{
+    "main/0".always = {
+      users = closedLoopClients;
+      duration = benchmarkDuration;
+      isWarmup = false;
+      startAfterStrict = "warmup";
+      scenario = scenario { withSla = true; handler = statusHandler; };
+    };
+  }] else lib.imap0 (index: ops: {
     "main/${toString index}".constantRate = {
       usersPerSec = ops;
       maxSessions = builtins.ceil (ops * sessionLimitFactor);
@@ -118,5 +133,5 @@ in if mode == "local" || mode == "pgo" then {
       startAfterStrict = if index == 0 then "warmup" else "main/${toString (index - 1)}";
       scenario = scenario { withSla = true; handler = statusHandler; };
     };
-  }) protocol.ops;
+  }) protocol.ops);
 }

@@ -33,6 +33,11 @@ in {
       maxHttp2Streams = mkOption { type = positive; default = 1; description = "Maximum concurrent HTTP/2 streams."; };
       compileOps = mkOption { type = positive; description = "Request rate used to size normal benchmark warmup."; };
       ops = mkOption { type = nonEmpty (types.listOf positive); description = "Ordered request rates for normal benchmark phases."; };
+      clients = mkOption {
+        type = types.nullOr positive;
+        default = null;
+        description = "Closed-loop clients for the measured phase, or null for open-model request rates (ops).";
+      };
       sla = mkOption { type = nonEmpty (types.attrsOf duration); description = "Hyperfoil SLA percentile limits using native duration strings."; };
     };
   };

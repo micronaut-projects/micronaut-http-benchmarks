@@ -14,5 +14,10 @@ runtime = [
   "io.micronaut:micronaut-context-python-netty",
   "io.micronaut.serde:micronaut-serde-jackson",
   "io.micronaut.pyronaut:micronaut-pyronaut-logback",
+  "io.micronaut.data:micronaut-data-jdbc",
+  "io.micronaut.sql:micronaut-jdbc-hikari",
+  "org.postgresql:postgresql",
 ]
-build = []
+build = [
+  "io.micronaut.data:micronaut-data-processor",
+]

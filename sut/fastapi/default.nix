@@ -6,7 +6,7 @@
     interface = "asgi";
     defaultServer = "granian";
     application = "app:app";
-    packages = [ pkgs.python3Packages.fastapi ];
+    packages = [ pkgs.python3Packages.fastapi pkgs.python3Packages.asyncpg ];
     appSource = lib.fileset.toSource {
       root = ./.;
       fileset = lib.fileset.unions [ ./app.py ];

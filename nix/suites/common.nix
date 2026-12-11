@@ -17,7 +17,23 @@ let
     compileOps = mkOption { type = positive; default = defaults.compileOps; };
     ops = mkOption { type = nonEmpty (types.listOf positive); default = defaults.ops; };
     sla = mkOption { type = nonEmpty (types.attrsOf duration); default = defaultSla; };
+    closedLoopClients = mkOption {
+      type = types.listOf positive;
+      default = [ ];
+      description = ''
+        Measure this protocol in closed loop instead of searching for a request rate. Each value N adds a
+        protocol named <protocol>-c<N>: N clients on N shared connections, each sending its next request
+        when its previous response arrives.
+      '';
+    };
   };
+  resolve = name: controls:
+    let record = removeAttrs controls [ "enable" "closedLoopClients" ];
+    in if controls.closedLoopClients == [ ] then { ${name} = record; }
+      else lib.listToAttrs (map (clients: lib.nameValuePair "${name}-c${toString clients}" (record // {
+        sharedConnections = clients;
+        inherit clients;
+      })) controls.closedLoopClients);
 in {
   options.benchmark.suite.protocols = {
     http1 = protocolControls {
@@ -53,8 +69,8 @@ in {
   config.benchmark.suite = {
     statusRequest = mkDefault { name = "status"; uri = "/status"; };
     resolvedProtocols =
-      optionalAttrs cfg.http1.enable { http1 = removeAttrs cfg.http1 [ "enable" ]; }
-      // optionalAttrs cfg.https1.enable { https1 = removeAttrs cfg.https1 [ "enable" ]; }
-      // optionalAttrs cfg.https2.enable { https2 = removeAttrs cfg.https2 [ "enable" ]; };
+      optionalAttrs cfg.http1.enable (resolve "http1" cfg.http1)
+      // optionalAttrs cfg.https1.enable (resolve "https1" cfg.https1)
+      // optionalAttrs cfg.https2.enable (resolve "https2" cfg.https2);
   };
 }

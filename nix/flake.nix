@@ -26,7 +26,8 @@
     requestMetadata = request: optionalAttrs {
       inherit (request) name method uri host requestType requestHeaders requestBody responseBody responseMatchingMode;
     };
-    protocolMetadata = protocol: protocol;
+    # Open-model protocols keep their existing metadata; only closed-loop protocols record clients.
+    protocolMetadata = protocol: if protocol.clients == null then removeAttrs protocol [ "clients" ] else protocol;
     evaluateRun = suiteName: suite: runName: runModule: extraModules:
       let
         configurationName = "${suiteName}-${runName}";
@@ -246,7 +247,8 @@
         request = lib.findFirst (r: r.name == document)
           (throw "Unknown document ${document}") selectedSuite.config.benchmark.suite.documents;
         baseProtocol = selectedSuite.config.benchmark.suite.resolvedProtocols.${protocol};
-        adaptive = !full && rate == null;
+        closedLoop = baseProtocol.clients != null;
+        adaptive = !full && rate == null && !closedLoop;
         thorough = preset == "thorough";
         effectiveWarmup = if warmupDuration != null then warmupDuration else if adaptive && thorough then "180s" else "60s";
         effectiveDuration = if benchmarkDuration != null then benchmarkDuration else if !adaptive then "60s" else if thorough then "45s" else "15s";
@@ -264,7 +266,7 @@
           validationDuration = effectiveDuration;
           inherit (selectedSuite.config.benchmark.hyperfoil) sessionLimitFactor;
         };
-        effectiveProtocol = baseProtocol // lib.optionalAttrs (!full) {
+        effectiveProtocol = baseProtocol // lib.optionalAttrs (!full && !closedLoop) {
           ops = [ (if adaptive then searchSettings.startRate else rate) ];
         };
         configuration = selectedRun.metadata.nixosConfigurations.${protocol}.${document};
@@ -295,7 +297,9 @@
           };
         json = name: value: pkgs.writeText name (builtins.toJSON value);
       in
-      assert lib.assertMsg (full || adaptive || (builtins.isInt rate && rate > 0)) "Fixed experiments require a positive request rate";
+      assert lib.assertMsg (full || adaptive || closedLoop || (builtins.isInt rate && rate > 0)) "Fixed experiments require a positive request rate";
+      assert lib.assertMsg (!closedLoop || (rate == null && search == { }))
+        "Protocol ${protocol} runs a fixed number of closed-loop clients; rate and search settings do not apply";
       assert lib.assertMsg (builtins.elem preset [ "quick" "thorough" ]) "Unknown throughput preset";
       assert lib.assertMsg (builtins.match "^[1-9][0-9]*(s|m|h)$" effectiveWarmup != null
         && builtins.match "^[1-9][0-9]*(s|m|h)$" effectiveDuration != null) "Invalid experiment duration";
@@ -312,12 +316,12 @@
           }; }
         { name = "metadata.json"; path = json "metadata.json" {
             name = "${suite}-${run}-${protocol}-${document}";
-            benchmarkMode = if adaptive then "throughput" else "fixed";
+            benchmarkMode = if adaptive then "throughput" else if closedLoop then "closed-loop" else "fixed";
             inherit (selectedRun.metadata) type parameters profiling;
             profileCoverage = if profiling == null then "none" else "process-lifetime";
             load = {
               name = "${protocol}-${document}";
-              protocol = effectiveProtocol;
+              protocol = protocolMetadata effectiveProtocol;
               definition = requestMetadata request;
             };
             sutSpecs = instanceTypes.benchmark-server;

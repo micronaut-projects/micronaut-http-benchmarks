@@ -2,6 +2,8 @@
 
 `./bench run` measures the highest offered request rate that satisfies the configured Hyperfoil SLA. An explicit
 `--rate` instead performs the existing fixed-rate measurement. `./bench suite` defaults to thorough searches.
+Closed-loop protocols, such as those of the `rows` suite, are not searched: they run a fixed number of clients once
+and report the throughput and latency they reach (see the README's "Rows read in Python").
 
 ## Protocol
 

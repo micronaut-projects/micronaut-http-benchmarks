@@ -144,6 +144,7 @@ Benchmark flakes expose `lib.catalog` for discovery and
 `lib.mkExperiment { suite; run; protocol; document; rate ? null; preset ? "quick"; search ? {}; warmupDuration ? null; benchmarkDuration ? null; full ? false; }`.
 Omitting `rate` selects adaptive mode; `search` accepts the rate bounds, repetitions, discovery duration, and step
 overrides described above using camelCase names. Explicit `rate` and legacy `full = true` retain fixed workloads.
+Closed-loop protocols (see [Rows read in Python](#rows-read-in-python)) take neither `rate` nor `search`.
 The output contains `system`, `hyperfoil.yaml`, `artifacts.json`, `requirements.json`, and opaque `metadata.json`.
 Adaptive outputs also contain versioned `search.json`; their YAML contains a two-request response preflight,
 warmup, and one measurement-phase template. Body checks run only during preflight; status and transport-error
@@ -251,6 +252,39 @@ Result types identify the framework (for example `fastapi-python`); `parameters.
 `interface`, and worker settings identify the selected server mode. Existing saved results keep their original metadata.
 FastAPI continues to use Pydantic request/response models, while all four frameworks expose `/status` and
 `/search/find` (404 when no match is found).
+
+## Rows read in Python
+
+The `rows` suite compares FastAPI and Pyronaut when a request fetches database rows and then works with them in
+Python. `GET /rows` selects the 500 rows with `index < 500` from the PostgreSQL attachment's `values` table, reads
+`index` and `value` of every row, and returns `{"count":500,"indexSum":124750,"valueLength":18000}`. The response is
+small, so the measured cost is reading the rows in Python, not serializing them.
+
+| Run | Data access |
+| --- | --- |
+| `pyronaut-io` | Micronaut Data JDBC repository (`findByIndexLessThan`), Hikari pool of 64, synchronous handler on IO threads |
+| `fastapi-granian` | asyncpg, the SQL Micronaut Data generates for that finder, pool of 16 in each of the six HTTP/1 workers |
+
+Both use the PostgreSQL 15 attachment of the `db` suite, which `PostgresqlAttachment` creates and fills with indexes
+0 to 1023, each with a UUID string; start the daemon with the `db` Micronaut environment. Pyronaut configures its
+datasource only in the `rows` Micronaut environment, which the suite enables, and FastAPI creates its pool on the first
+`/rows` request, so other suites run both SUTs without a database. `DB_REMOTE` (`host[:port]`) points either SUT at
+another PostgreSQL.
+
+The suite measures HTTP/1.1 in closed loop with 1, 8 and 64 clients: protocols `http1-c1`, `http1-c8` and `http1-c64`,
+set by `protocols.http1.closedLoopClients`. N clients share N connections, and each client sends its next request when
+its previous response arrives, for 60 seconds after a warmup of 60 seconds with the same clients (`--duration` and
+`--warmup` override them). There is no rate search, because the search treats any wait for a connection as a load generator limit and
+cannot hold the connection count at 1 or 8. Results give throughput and latency percentiles at each client count.
+Latency is not a pass/fail limit here; request errors still fail the run. Hyperfoil opens at least one connection per
+load generator executor (28 with the default four agents of seven workers), so the 1 and 8 client cases also hold idle
+connections.
+
+```sh
+bench run --suite rows --run pyronaut-io --protocol http1-c8 --document rows-500 --wait
+bench suite rows --wait
+bench summary output/runs/RUN_ID
+```
 
 ## Smoke checks
 
